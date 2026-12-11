@@ -2,10 +2,11 @@
 
 How to run Relay, apply migrations, deploy it, and observe it.
 
-**Status of the definitions in this repository.** The Dockerfile and `docker-compose.yml`
-have not been built or run. The Terraform configuration in `deploy/terraform` passes
-`terraform validate` but has never been planned or applied. Treat all three as reviewed
-starting points, not proven deployments. What has been verified is recorded in
+The deployment definitions in this repository are unproven. The Dockerfile and
+`docker-compose.yml` have not been built or run. The Terraform configuration in
+`deploy/terraform` passes `terraform validate` but has never been planned or applied. Treat
+all three as reviewed starting points that no deployment has yet exercised. What has been
+verified is recorded in
 [verification.md](verification.md).
 
 ## Contents
@@ -68,7 +69,7 @@ Makefile targets: `sync`, `lint`, `fmt`, `typecheck`, `test-unit`, `test-integra
 - `conversation_events`, `audit_log` and `decisions` are append-only, enforced by row
   triggers (UPDATE/DELETE) and statement triggers (TRUNCATE). Retention and deletion require
   a deliberate, privileged operation outside the application.
-- **Runtime role.** `relay migrate --runtime-role <name>` applies the migrations and then
+- `relay migrate --runtime-role <name>` applies the migrations and then
   creates (or updates) a login role for the API and worker: `NOSUPERUSER NOINHERIT`, owner of
   nothing, with only the DML the application needs, no UPDATE or DELETE on the append-only
   tables and read-only access to `schema_migrations`. Owning no table, it cannot disable
@@ -121,18 +122,18 @@ PostgreSQL trusts local connections, which is suitable only for local use.
 - a PostgreSQL Flexible Server (version 17 by default) with private DNS, reachable only
   from the virtual network;
 - a Container Apps environment with:
-  - **API app**: external ingress, transport `auto` (HTTP and WebSocket), session affinity,
+  - API app: external ingress, transport `auto` (HTTP and WebSocket), session affinity,
     single-revision mode. Startup and liveness probes use `/healthz`, readiness uses
     `/readyz`. Scale rules on CPU (primary) and concurrent HTTP requests. Defaults: 2-10
     replicas, 1 vCPU, 2 GiB.
-  - **Worker app**: no ingress, CPU scale rule. Defaults: 1-3 replicas, 0.5 vCPU, 1 GiB.
-  - **Migrate job**: manual trigger, runs `relay migrate --runtime-role <postgres_runtime_role>`
+  - Worker app: no ingress, CPU scale rule. Defaults: 1-3 replicas, 0.5 vCPU, 1 GiB.
+  - Migrate job: manual trigger, runs `relay migrate --runtime-role <postgres_runtime_role>`
     (default `relay_app`) as the administrator.
 
 Temporal is not provisioned. `temporal_address` and `temporal_namespace` point at a hosted
 Temporal service, and TLS is enabled.
 
-**Inputs.** Copy `terraform.tfvars.example`. Required variables include `subscription_id`,
+For inputs, copy `terraform.tfvars.example`. Required variables include `subscription_id`,
 `location`, `environment`, `container_image`, `temporal_address`, `temporal_namespace` and
 the OIDC settings. Credentials go only through the sensitive `secrets` map, supplied as
 `TF_VAR_secrets` or an untracked file. Keys are Key Vault secret names that map to
@@ -160,17 +161,17 @@ environment variables:
 - `RELAY_HTTP__PUBLIC_BASE_URL` defaults to the API app's generated hostname, or to
   `public_base_url` when a custom domain is used.
 
-**Outputs:** `public_fqdn`, `public_base_url`, `key_vault_uri`, `postgres_fqdn`,
-`resource_group_name`, `migrate_job_name`, `managed_identity_client_id`.
+The configuration outputs `public_fqdn`, `public_base_url`, `key_vault_uri`, `postgres_fqdn`,
+`resource_group_name`, `migrate_job_name` and `managed_identity_client_id`.
 
-**Release sequence:**
+To release a new version:
 
 1. Push the image.
 2. `terraform apply` with the new `container_image`.
 3. Start the migrate job: `az containerapp job start --name <migrate_job_name> --resource-group <resource_group_name>`.
 4. Wait for it to complete before the new revision takes traffic.
 
-**Unconfirmed against Azure:**
+The following have not been confirmed against Azure:
 
 - Whether session affinity matters for carrier WebSockets. Carriers do not return the
   affinity cookie, and an open WebSocket stays on its replica regardless.
@@ -185,16 +186,16 @@ environment variables:
 
 ## Scaling and placement
 
-- **API replicas** hold live calls in memory. Each enforces
+- API replicas hold live calls in memory. Each enforces
   `RELAY_VOICE__MAX_CONCURRENT_CALLS` independently. Plan capacity as replicas times limit,
   and scale on CPU. A replica's calls end when the replica ends; see
   [Shutdown and draining](#shutdown-and-draining).
-- **Worker replicas** scale freely. Temporal distributes workflow and activity tasks, and the
+- Worker replicas scale freely. Temporal distributes workflow and activity tasks, and the
   database loops claim with `FOR UPDATE SKIP LOCKED` and leases.
-- **Buildium** allows 10 requests per second per API key. The client enforces that budget
+- Buildium allows 10 requests per second per API key. The client enforces that budget
   per process, so several processes sharing one key can exceed it together; reduce the
   worker count or accept 429 retries.
-- **PostgreSQL connections:** each process opens up to `RELAY_DATABASE__MAX_POOL` pooled
+- For PostgreSQL, each process opens up to `RELAY_DATABASE__MAX_POOL` pooled
   connections. The API process also holds one dedicated LISTEN connection.
 
 ## Shutdown and draining
@@ -226,7 +227,7 @@ policy: an on-call contact routed to a channel without a deliverer is logged at 
 waiting rows are counted in the `relay.outbox.undeliverable{channel}` gauge, and
 `GET /v1/delivery/undeliverable` lists them.
 
-**Request size.** Bodies are bounded before authentication: 64 KiB by default (carrier and
+Request bodies are bounded before authentication: 64 KiB by default (carrier and
 messaging webhooks, `/v1` commands), 256 KiB for publishing a policy, 32 MiB for SendGrid
 Inbound Parse (checked after its path token). Larger bodies get 413 `payload_too_large`;
 a declared `Content-Length` over the limit is refused without reading. Request headers are
@@ -234,19 +235,17 @@ bounded at 16 KiB. Connection-count limits belong at the ingress.
 
 ## Observability
 
-**Logs.** JSON lines on stderr (`RELAY_OBSERVABILITY__LOG_JSON=true`), at
+Logs are written as JSON lines on stderr (`RELAY_OBSERVABILITY__LOG_JSON=true`), at
 `RELAY_OBSERVABILITY__LOG_LEVEL`.
 
 - Extra fields pass an allowlist (identifiers ending in `_id` or `_sid`, plus a fixed set of
   operational keys). Exception messages are omitted, because provider errors can echo
   request content. Exception types are kept.
-- Fields outside the allowlist are dropped, which keeps free-form personal data out of logs.
+- Fields outside the allowlist are dropped, so free-form personal data stays out of logs.
 
-**Traces and metrics** are exported over OTLP/HTTP to
-`RELAY_OBSERVABILITY__OTLP_ENDPOINT`, with the service name from
-`RELAY_OBSERVABILITY__SERVICE_NAME` and the process role as resource attribute
-`relay.role`. Without an
-endpoint, instruments are no-ops.
+Traces and metrics are exported over OTLP/HTTP to `RELAY_OBSERVABILITY__OTLP_ENDPOINT`,
+with the service name from `RELAY_OBSERVABILITY__SERVICE_NAME` and the process role as
+resource attribute `relay.role`. Without an endpoint, instruments are no-ops.
 
 Spans: `voice.session`, `voice.turn`, `voice.llm`, `voice.tts`, `voice.tool`,
 `voice.interrupt`, `text.turn`, `inbox.route`, `outbox.deliver`, `pms.call`.
@@ -273,7 +272,7 @@ Common attributes include `relay.conversation_id`, `relay.call_session_id`, `rel
 `relay.provider`, `relay.channel`, `relay.interrupted`, `relay.endpoint_reason`,
 `relay.speculative_hit`, `relay.tool`, `relay.outcome` and `relay.reason`.
 
-**Suggested alerts.**
+Suggested alerts:
 
 - `relay.webhook.rejected` above zero: a misconfigured public URL, rotated credentials, or
   probing.
@@ -287,18 +286,18 @@ Common attributes include `relay.conversation_id`, `relay.call_session_id`, `rel
 
 ## Operational runbook notes
 
-- **Outbox rows in `unknown`** resolve on their own through status callbacks or
+- Outbox rows in `unknown` resolve on their own through status callbacks or
   reconciliation within the reconcile window. Rows in `dead` need a person to check the
   provider's console and contact the recipient if needed. `duplicate_risk` marks a message
   that may have been delivered twice.
-- **Inbox rows in `dead`** have exhausted their attempts. Until they are resolved, later
+- Inbox rows in `dead` have exhausted their attempts. Until they are resolved, later
   messages from the same sender stay blocked behind them.
-- **An emergency with no acknowledgement** pages each contact of the on-call chain in turn.
+- An emergency with no acknowledgement pages each contact of the on-call chain in turn.
   When the chain is exhausted, the request is flagged and stays in the emergency phase until
   someone acknowledges it through the API or console.
-- **Policy changes** apply to new requests immediately and to conversations within 30 s.
+- Policy changes apply to new requests immediately and to conversations within 30 s.
   Running requests keep their pinned version.
-- **Rotating the Twilio auth token:** webhook signatures are verified against the single
-  configured auth token, so update `RELAY_TWILIO__AUTH_TOKEN` together with the rotation at
+- Webhook signatures are verified against the single configured auth token, so when rotating
+  the Twilio auth token, update `RELAY_TWILIO__AUTH_TOKEN` together with the rotation at
   Twilio. Calls being admitted at that moment are refused, because their per-call stream
   URLs were derived from the old token.

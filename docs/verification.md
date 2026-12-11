@@ -62,8 +62,8 @@ are labelled as such in the test modules.
 
 ### Process entry points
 
-Run against a scratch PostgreSQL database with only the database configured, the processes
-connecting as the runtime role created by `relay migrate --runtime-role`:
+These checks ran against a scratch PostgreSQL database with only the database configured. The
+processes connected as the runtime role created by `relay migrate --runtime-role`.
 
 | Check | Observed |
 |---|---|
@@ -91,11 +91,11 @@ connecting as the runtime role created by `relay migrate --runtime-role`:
 
 `bench/pipeline_bench.py` runs the real voice engine on the real event loop against
 simulated providers whose delays are drawn from lognormal distributions. The provider delays
-are inputs, not measurements of any provider, and the results are simulation output, not
-production latency. Engine overhead is the engine-measured endpoint-to-first-audio time minus
-the simulated provider delay on that path, so it also contains the timer lateness of the
-simulated sleeps. The runs below were made while unrelated workloads were using most of the
-host's CPUs, so they are indicative of overhead under contention rather than best case.
+are inputs and were not measured from any provider. The results are simulation output and are
+not production latency. Engine overhead is the engine-measured endpoint-to-first-audio time
+minus the simulated provider delay on that path, so it also contains the timer lateness of the
+simulated sleeps. Unrelated workloads were using most of the host's CPUs during the runs below,
+so the figures show overhead under contention and are not a best case.
 
 Inputs for all runs (median:sigma): STT end-of-turn 280:0.35 ms; LLM first token 450:0.4 ms,
 inter-token 25:0.3 ms; TTS first audio 220:0.35 ms, rate 4:0.25x real time; carrier one-way
@@ -135,10 +135,10 @@ documentation left open are listed under "Unconfirmed" for each provider in
 
 ## 3. Not executed
 
-- **Container image.** The `Dockerfile` has not been built and the image has not been run.
-- **Local compose stack.** `docker-compose.yml` has not been started.
-- **Azure deployment.** The Terraform configuration passes `terraform validate` but has
-  never been planned or applied; no Azure resources have been created.
-- **Production-scale load.** The only load figures are the simulation above. Throughput of
-  the inbox and outbox against a production database, and voice concurrency with real
-  providers, have not been measured.
+- The container image has not been built from the `Dockerfile`, and it has not been run.
+- The local compose stack in `docker-compose.yml` has not been started.
+- The Azure deployment's Terraform configuration passes `terraform validate` but has never
+  been planned or applied, and no Azure resources have been created.
+- For production-scale load, the only figures are the simulation above. Throughput of the
+  inbox and outbox against a production database, and voice concurrency with real providers,
+  have not been measured.

@@ -67,7 +67,7 @@ flowchart TB
     reaper --> PG
 ```
 
-**API process (`relay serve`).** Hosts carrier webhooks and media WebSockets, the voice
+The API process (`relay serve`) hosts carrier webhooks and media WebSockets, the voice
 engine for every live call on this replica, the messaging webhooks, the operator API, the SSE
 change stream and the static console. Live call state exists only in this process's memory.
 A carrier keeps a call's media WebSocket on the replica that accepted it. On shutdown the
@@ -76,7 +76,7 @@ before uvicorn closes connections. This drain runs in a uvicorn server subclass
 (`DrainingServer`) because uvicorn closes WebSockets before it runs the ASGI lifespan
 shutdown.
 
-**Worker process (`relay worker`).** One supervisor runs every background loop in a single
+In the worker process (`relay worker`), one supervisor runs every background loop in a single
 `TaskGroup`. A loop that fails, or returns while the process is not stopping, is restarted
 after exponential backoff with jitter. The backoff resets once the loop has stayed up for two
 minutes. Every loop is safe to run on several replicas at once: Temporal distributes
@@ -91,9 +91,9 @@ and leases.
 | `summaries` | dialogue model configured | refresh rolling conversation summaries every 60 s |
 | `reaper` | always | close call sessions left open by a crashed API replica; send the dropped-call follow-up |
 
-**Composition.** `relay.app.wiring` builds every component from `Settings`. When a
-capability's configuration is missing, its component is replaced by an explicit unavailable
-object (`UnavailableWorkflowGateway`, `UnavailableDialogueModel`) that raises
+`relay.app.wiring` builds every component from `Settings`. When a capability's configuration
+is missing, its component is replaced by an explicit unavailable object
+(`UnavailableWorkflowGateway`, `UnavailableDialogueModel`) that raises
 `CapabilityUnavailable` naming the missing variables. No component is replaced by a
 simulation. The database is the only hard requirement. The Temporal client is created lazily,
 so the API keeps accepting calls and messages while Temporal is unreachable.
@@ -148,7 +148,7 @@ so the application cannot disable the append-only triggers.
 | `vendor_offers` | Offers sent to vendors | `UNIQUE(request, vendor, round)`; open-by-code index |
 | `audit_log` | Operator API and CLI administration | UPDATE/DELETE/TRUNCATE rejected by triggers |
 
-**Sequence allocation.** An appender locks the conversation row, filters out `event_id`s
+To allocate sequence numbers, an appender locks the conversation row, filters out `event_id`s
 that already exist, advances `last_seq` by `n` and inserts rows `last_seq-n+1 .. last_seq`,
 all in one transaction. The row lock serialises appenders per conversation, and the counter
 and the rows commit together, so the sequence has no gaps. The existence check runs after the
@@ -192,8 +192,8 @@ sequenceDiagram
 
 Admission runs inside the carrier's webhook timeout and is bounded by
 `RELAY_VOICE__ADMIT_TIMEOUT_S`. If admission is too slow, the caller hears a spoken rejection
-rather than silence. Only the call session id travels to the media stream as a parameter, and
-no personal data does. For Twilio, the caller and dialled numbers are read from the
+instead of silence. The call session id is the only parameter passed to the media stream, so
+no personal data travels with it. For Twilio, the caller and dialled numbers are read from the
 `call_sessions` row written at admission, because the `start` frame does not carry them.
 
 Rejections use honest wording that the carrier speaks before hanging up. This applies to an
@@ -241,7 +241,7 @@ sequenceDiagram
 The webhook does one short transaction and acknowledges. Routing happens later, so the
 provider's timeout is met regardless of how healthy downstream systems are. If the message
 could not be recorded, the webhook answers 503, so the provider's retry or fallback URL gets
-another chance. It never acknowledges a message it has not stored.
+another chance. A message that has not been stored is never acknowledged.
 
 Messages from one sender are processed in arrival order. A row is not claimable while an
 earlier row from the same sender is pending or leased. This keeps "1" followed by
@@ -255,9 +255,9 @@ attempt with a stale result. A failed routing attempt is retried with exponentia
 (2 s base, 10 min cap) up to eight attempts, then the row goes `dead`. `InvalidInput` and
 `NotFound` are permanent at once.
 
-**Reply grammar for prompts.** Workflow activities issue prompts: slot offers to tenants,
-vendor offers with a four-digit code, completion checks and verification questions. Text
-replies are parsed deterministically:
+Workflow activities issue prompts: slot offers to tenants, vendor offers with a four-digit
+code, completion checks and verification questions. Text replies to these prompts are parsed
+deterministically with this grammar:
 
 | Reply | Meaning |
 |---|---|
@@ -267,12 +267,12 @@ replies are parsed deterministically:
 | `YES` / `NO` (whole message, or followed by punctuation and a note) | Answer the latest verification question |
 
 A reply that is clearly meant for a prompt but cannot be applied (wrong code, option out of
-range) gets a clarification rather than a guess. "no hot water" is not a verification
-answer: a bare `no` must stand alone or be followed by punctuation. The prompt row stores the
-signal it produced, so a re-delivered message replays the identical signal id, which the
-workflow deduplicates.
+range) gets a request for clarification, and nothing is guessed. "no hot water" is not a
+verification answer: a bare `no` must stand alone or be followed by punctuation. The prompt
+row stores the signal it produced, so a re-delivered message replays the identical signal id,
+which the workflow deduplicates.
 
-**Conversation continuity.** `open_or_continue` picks the party's open conversation if its
+For conversation continuity, `open_or_continue` picks the party's open conversation if its
 last event is within the policy `continuity_window`. For a caller who cannot be identified, it
 picks the conversation opened from the same origin address. A caller who drops off a call
 and then texts continues the same thread. The context the model sees is assembled from the
@@ -321,7 +321,7 @@ stateDiagram-v2
     note right of sourcing: cancel at any non-terminal phase runs compensation, then cancelled
 ```
 
-**Inputs.** Facts from parties arrive as signals: `tenant_message`, `contractor_response`,
+Facts from parties arrive as signals: `tenant_message`, `contractor_response`,
 `slot_selected`, `completion_reported`, `verification_response`. They are buffered in state
 with their ids deduplicated, including across continue-as-new. Commands from authorised
 humans arrive as Updates: `decide_approval`, `acknowledge_emergency`, `cancel`, `reschedule`,
@@ -332,7 +332,7 @@ run, and `command_results` in state extends that across continue-as-new. Every a
 decision is persisted to `decisions` by an activity, with the actor's identity and roles. The
 query `snapshot` returns stage, severity, pending actions, vendor, schedule and flags.
 
-**Triage.** Deterministic policy rules come first, evaluated against the property's local
+Triage applies deterministic policy rules first, evaluated against the property's local
 date so seasonal rules apply. The result is merged with the `SafetyPrecheck` that the voice or
 text path attached when it detected a hazard. The category's default severity is a floor.
 When `triage.llm_second_opinion` is enabled, the classifier activity runs with two attempts
@@ -340,13 +340,13 @@ and a 20 s timeout. It can supply a category when no rule and no hint did, and i
 severity. It can never lower severity. If the classifier is unavailable, the request is
 flagged and deterministic triage stands.
 
-**Emergency.** The on-call chain is paged step by step (`after` offsets from the start of
+In an emergency, the on-call chain is paged step by step (`after` offsets from the start of
 the chain) until someone acknowledges. Tenant guidance by SMS is sent unless the reporting
 channel already delivered it. Acknowledgement authorises spend up to
 `safety.emergency_nte_cents`. An emergency skips the category approval rule, but not the
 amount limit.
 
-**Duplicate detection.** An activity takes `pg_advisory_xact_lock` on
+For duplicate detection, an activity takes `pg_advisory_xact_lock` on
 `(portfolio, unit)`, registers the request, and looks for another open, registered request
 for the same unit whose category or trade matches and whose severity is at least as high. Two
 concurrent reports therefore yield exactly one open request. A more severe report is never
@@ -354,40 +354,39 @@ merged into a less severe one. The duplicate is merged by signalling the origina
 with the report text. If that workflow closed in the meantime, the new request continues on
 its own.
 
-**Approval.** Required when the amount (the estimate, or the vendor's quote after
+Approval is required when the amount (the estimate, or the vendor's quote after
 acceptance) exceeds the authorised limit (the per-property or default not-to-exceed, or an
 earlier approval), or when the category is `approval_required`. Contacts in the notify chain
 are messaged on their offsets, and reminders follow every `reminder_after`, at most six. A
 request is never auto-approved. An approver may approve a lower amount, and the approved
 amount becomes the authorised limit.
 
-**Sourcing.** Vendors come from the trade's preference list, with per-property overrides.
+During sourcing, vendors come from the trade's preference list, with per-property overrides.
 Each gets an SMS offer carrying a code and the proposed windows. The offer deadline is
 business-hours aware unless the request is an emergency. A decline or timeout withdraws the
 offer and moves to the next vendor. When the list is exhausted, operators are notified and the
 request waits for `assign_vendor`. A vendor may accept with a quote. If the quote exceeds the
 authorised limit, approval runs again before the work order is created.
 
-**Scheduling and visit.** The tenant is offered the windows the vendor proposed that are
+For scheduling, the tenant is offered the windows the vendor proposed that are
 still in the future, or windows computed from business hours. A reminder is sent at
 `tenant_reminder_after`. Operators are notified at `tenant_response_timeout`, and the
 request does not close on its own. Appointment reminders go to tenant and vendor at the
 policy offsets. After the window ends, the vendor is asked to report completion
 (`DONE <code>`).
 
-**Verification and close-out.** If verification is enabled, the tenant is asked whether the
+If verification is enabled, the tenant is asked whether the
 problem is fixed. `NO` re-opens sourcing in a new round, offering the previous vendor first.
 On timeout the policy either closes the request or escalates to operators. Closing marks PMS
 records completed and notifies the tenant.
 
-**Cancellation.** The `cancel` Update records the command, and the main loop runs the
+The `cancel` Update records the command, and the main loop runs the
 compensation stack once. It withdraws the open offer and prompts, cancels PMS records
 (newest first), and notifies the booked vendor and, optionally, the tenant. The Update
 returns only when the workflow reaches a terminal stage, and it reports `superseded` if the
 request reached another terminal stage first.
 
-**Activities and idempotency.** Every activity is safe to execute more than once with the
-same input:
+Every activity is safe to execute more than once with the same input:
 
 - Outbound messages enter the outbox in the activity's transaction with key
   `derive_key(kind, workflow_id, step, recipient, attempt)`. Non-urgent messages composed
@@ -404,13 +403,13 @@ PMS mirroring is not on the critical path of the repair. PMS activities retry wi
 for up to one hour. After that the lifecycle continues and the request is flagged
 `pms_sync_failed`. Without a configured PMS the request is flagged `pms_not_configured`.
 
-**Determinism and history size.** Workflow code reads time only from `workflow.now()` and
+Workflow code reads time only from `workflow.now()` and
 uses a policy version pinned at start, loaded by an activity. The workflow continues as new
 once history reaches a threshold or the server suggests it, carrying state through the
 workflow's own payload converter. Changes to workflow code after release must be guarded with
 `workflow.patched`.
 
-**Projections.** The operator API reads `maintenance_requests`, `request_timeline` and
+The operator API reads `maintenance_requests`, `request_timeline` and
 `decisions`. Only workflow activities write them, so each fact has a single writer. Detail
 views query the live workflow, with a 5 s timeout, and fall back to the projection when the
 workflow is closed or unreachable.
@@ -436,12 +435,12 @@ stateDiagram-v2
     sent --> failed: status callback (undelivered / failed)
 ```
 
-- **No concurrent double send.** A claim moves a row to `in_flight` with a lease in the same
-  statement that selects it with `FOR UPDATE SKIP LOCKED`.
-- **Fencing.** `(lease_owner, attempts)` is the fencing token. A completion whose token no
+- Two dispatchers cannot send the same row concurrently. A claim moves a row to `in_flight`
+  with a lease in the same statement that selects it with `FOR UPDATE SKIP LOCKED`.
+- `(lease_owner, attempts)` is the fencing token. A completion whose token no
   longer matches changes nothing. The one exception is a positive receipt for a row still
   `unknown`: proof of acceptance resolves the ambiguity regardless of who observed it.
-- **Ambiguity is never resolved by guessing.** The shared HTTP client classifies each
+- Ambiguity is never resolved by guessing. The shared HTTP client classifies each
   failure. A request that was never sent (connect error) is retryable and not ambiguous. A
   request that may have been processed (write/read timeout, reset mid-exchange, 502/504 on a
   non-idempotent method) is ambiguous. Ambiguous sends go to `unknown`. For providers that
@@ -452,7 +451,7 @@ stateDiagram-v2
   after absence was concluded. When the provider has no lookup (SendGrid), the `unverifiable`
   policy decides: `retry_once` (the default) resends once and sets `duplicate_risk`, and a
   second ambiguity on that row goes to `dead`; `dead` surfaces the row to operators at once.
-- **Status callbacks.** Twilio SMS callbacks carry the outbox id in the callback URL. They
+- Twilio SMS status callbacks carry the outbox id in the callback URL. They
   are deduplicated on `MessageSid:MessageStatus` and applied monotonically.
 
 ## Safety handling
@@ -477,16 +476,16 @@ flowchart LR
 Deduplication is scoped to an *incident*, not to the conversation thread, because a thread
 can outlive a whole request lifecycle:
 
-- **Caller resolved to a unit.** An incident is a maintenance request. The candidate request
-  ids for one conversation and rule are derived in sequence. The escalator takes the first
-  candidate whose request is not terminal. No request yet: the workflow is started and its
-  emergency path pages the on-call chain. An open request (or a merged request whose
-  surviving request is open): the detection is a follow-up, signalled to that workflow as a
-  tenant message, and no second request starts. A closed request: the next candidate opens a
-  new request, which pages again. `report_issue` from the dialogue agent walks the same ids,
-  so whichever path starts first owns the incident.
-- **Unresolved caller, or no workflow service.** There is no request lifecycle to bound the
-  incident, so it is bounded in time: detections of one rule within `repeat_page_after`
+- When the caller is resolved to a unit, an incident is a maintenance request. The candidate
+  request ids for one conversation and rule are derived in sequence, and the escalator takes
+  the first candidate whose request is not terminal. If there is no request yet, the workflow
+  is started and its emergency path pages the on-call chain. If the request is open (or is a
+  merged request whose surviving request is open), the detection is a follow-up, signalled to
+  that workflow as a tenant message, and no second request starts. If the request is closed,
+  the next candidate opens a new request, which pages again. `report_issue` from the dialogue
+  agent walks the same ids, so whichever path starts first owns the incident.
+- When the caller is unresolved, or there is no workflow service, no request lifecycle bounds
+  the incident, so it is bounded in time: detections of one rule within `repeat_page_after`
   (30 minutes) of the incident's first detection share one page. A different rule is always
   a different incident.
 
@@ -497,7 +496,7 @@ fails, the escalator pages directly, sends the guidance and records a `handoff.r
 event marking the report as owed. A worker sweep (every 30 s) rebuilds the detection from the
 conversation log and reports again until a `request.linked` event caused by that detection
 exists, so a Temporal outage delays the request but never loses it. On text channels the
-escalator sends the guidance immediately itself rather than leaving it to the workflow, so
+escalator sends the guidance itself, immediately, instead of leaving it to the workflow, so
 the reply does not depend on Temporal being up. Everything the escalator writes (outbox rows
 and conversation events) commits in one transaction with derived keys. The assistant never
 instructs hazardous work: guidance text comes only from policy.
@@ -541,10 +540,10 @@ listed portfolios, and only an explicit `"*"` grants all of them. A token withou
 is refused with 403. A claim of the wrong type, or an empty list, grants nothing. The
 enforcement mode is reported by `GET /v1/capabilities`.
 
-**Change stream.** Writers call `pg_notify('relay_changes', ...)` on commit, and the API
+For the change stream, writers call `pg_notify('relay_changes', ...)` on commit, and the API
 listens. `GET /v1/stream` turns notifications into SSE events named `request`,
 `conversation`, `call`, `outbox` and `policy`. These are hints: the client re-reads the
-entity through the API. Loss is signalled, never silent:
+entity through the API. Loss is always signalled:
 
 - A subscriber whose bounded queue (256) overflows gets a single `resync`.
 - After the LISTEN connection is lost and re-established, every subscriber gets `resync`.
@@ -554,14 +553,14 @@ entity through the API. Loss is signalled, never silent:
 The stream authenticates with the `Authorization` header only, so browsers read it with
 `fetch` streaming rather than `EventSource`. A replica accepts at most 500 subscribers.
 
-**Console.** Static vanilla JS at `/console`, with no build step and no third-party code. It
-signs in with the OIDC authorization code flow with PKCE (public client
+The console is static vanilla JS at `/console`, with no build step and no third-party code.
+It signs in with the OIDC authorization code flow with PKCE (public client
 `RELAY_OIDC__CONSOLE_CLIENT_ID`) and keeps tokens in memory only. Screens: attention
 (conversations waiting for staff follow-up and undeliverable messages), request queue,
 request detail (timeline, decisions, live state, commands), active calls, conversation
 transcript (heard versus generated text), policies (admins) and capabilities. Every command
-asks for confirmation and sends an `Idempotency-Key`. Role-based hiding of controls is
-cosmetic. The API is the authority.
+asks for confirmation and sends an `Idempotency-Key`. Role-based hiding of controls is only
+cosmetic, because the API is the authority.
 
 ## Decisions and trade-offs
 
@@ -603,35 +602,34 @@ The guarantees of a live call (heard text, interruption order, tool commits) are
 
 ## Limitations
 
-- **Live providers.** Adapters follow the providers' published documentation and are
-  exercised against local fake servers and fixtures built from documented payloads. None has
-  been exercised against the live service. Details that could not be confirmed from the
-  documentation are listed per provider in [integrations.md](integrations.md).
-- **Not built or applied.** The Dockerfile and `docker-compose.yml` have not been built or
-  run. The Terraform configuration passes `terraform validate` but has not been planned or
-  applied.
-- **SLA targets count elapsed time.** `acknowledge_within` and `schedule_within` run from
-  the report in wall-clock time, not business hours; the policy has no business-hours flag
-  for SLAs.
-- **Command outcome of reschedule and assign-vendor.** These Updates return `accepted` once
-  validated. If a later event supersedes the command before the workflow applies it (for
-  example the request is cancelled first), the response does not say so; the timeline and
+- Provider adapters follow the providers' published documentation and are exercised against
+  local fake servers and fixtures built from documented payloads. None has been exercised
+  against the live service. Details that could not be confirmed from the documentation are
+  listed per provider in [integrations.md](integrations.md).
+- The Dockerfile and `docker-compose.yml` have not been built or run. The Terraform
+  configuration passes `terraform validate` but has not been planned or applied.
+- SLA targets count elapsed time. `acknowledge_within` and `schedule_within` run from the
+  report in wall-clock time, not business hours; the policy has no business-hours flag for
+  SLAs.
+- The reschedule and assign-vendor Updates return `accepted` once validated. If a later
+  event supersedes the command before the workflow applies it (for example the request is
+  cancelled first), the response does not say so; the timeline and
   decisions show what was applied. Cancel waits for the real outcome.
-- **Per-replica state.** Live calls live in one API replica's memory. The voice concurrency
+- State is per replica. Live calls live in one API replica's memory. The voice concurrency
   limit is per replica, not global. Telnyx webhook event deduplication is in memory per
   replica; across replicas, idempotency rests on Telnyx de-duplicating the derived
   `command_id`.
-- **Telnyx rejection.** A rejected call is answered, spoken to, and hung up on
+- On Telnyx, a rejected call is answered, spoken to, and hung up on
   `call.speak.ended`. If that webhook never arrives, nothing hangs up until the caller does.
-- **One PMS per deployment.** Buildium credentials are process-wide. `portfolios.pms_system`
+- A deployment has one PMS. Buildium credentials are process-wide. `portfolios.pms_system`
   is recorded but does not select an adapter. Without a PMS, identity resolves only from the
   `parties` / `contact_points` / `occupancies` cache, and there is no CLI or API to maintain
   it.
-- **Reasoning blocks** returned by the model are kept in process memory for the current tool
+- Reasoning blocks returned by the model are kept in process memory for the current tool
   loop only. A restart loses them, which costs only the reasoning context, not correctness.
-- **Head-of-line blocking** per sender in the inbox is accepted in exchange for in-order
+- Head-of-line blocking per sender in the inbox is accepted in exchange for in-order
   replies. Messages that match a safety rule are exempt.
-- **No rate limiting of outbound SMS per portfolio** (A2P throughput), no multi-region media,
-  and no vendor availability model beyond proposed windows.
-- **Voice tuning** (`VoiceSessionConfig`: endpointing, barge-in, pacing, marks, chunking,
+- There is no rate limiting of outbound SMS per portfolio (A2P throughput), no multi-region
+  media, and no vendor availability model beyond proposed windows.
+- Voice tuning (`VoiceSessionConfig`: endpointing, barge-in, pacing, marks, chunking,
   speculation, call limits) uses code defaults and is not exposed as configuration.

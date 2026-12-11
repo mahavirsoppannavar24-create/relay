@@ -1,36 +1,36 @@
 # Relay
 
-Relay handles maintenance requests for property managers, rental operators and maintenance
-providers. A tenant phones or texts about a problem. Relay holds the live conversation,
-works out who the caller is and which unit they live in, and opens a durable request. It then
-carries that request to a verified repair: triage, human approval, contractor sourcing,
-scheduling with the tenant, reminders, completion check and close-out. All parties are kept
-informed over voice, SMS and e-mail.
+Relay takes maintenance requests for property managers, rental operators and maintenance
+providers. A tenant phones or texts about a problem. Relay holds the conversation, works out
+who is calling and which unit they live in, and opens a durable request. From there it carries
+the request through to a verified repair: triage, human approval, contractor sourcing,
+scheduling with the tenant, reminders, a completion check and close-out. Everyone involved is
+kept informed over voice, SMS and e-mail.
 
-It is aimed at teams that run maintenance operations and want automation that keeps working
-when one of its providers fails: a dropped call, a provider timeout or a restarted worker
-must not cause a lost report, a duplicate text or an unapproved spend.
+It is built for teams whose maintenance automation has to keep working when one of its
+providers fails. A dropped call, a provider timeout or a restarted worker must not cause a lost
+report, a duplicate text or an unapproved spend.
 
-## The problem
+## Why this is hard
 
-The two parts of the problem run on very different time scales:
+Two things are happening on very different time scales.
 
-- **A live phone call** is a full-duplex audio stream with deadlines measured in
-  milliseconds. The caller interrupts and talks over the agent. Echo and backchannels
-  ("uh huh") must not count as interruptions. When the caller cuts in, generation must stop
-  everywhere at once: the model stream, the synthesizer and the audio already buffered at the
-  carrier. What the conversation records as said has to match what the caller actually heard.
-- **A maintenance request** lives for hours or days. It waits on people (approvers, vendors,
-  tenants), on timers (offer timeouts, reminders, escalations) and on external systems
-  (property-management system, SMS and e-mail providers), and each of these fails
-  independently. Every side effect must happen once, and some decisions must be made by an
-  authorised human.
+A live phone call is a full-duplex audio stream with deadlines measured in milliseconds. The
+caller interrupts and talks over the agent. Echo and backchannels ("uh huh") must not count as
+interruptions. When the caller does cut in, generation has to stop everywhere at once: the
+model stream, the synthesizer and the audio already buffered at the carrier. What the
+conversation records as said also has to match what the caller actually heard.
 
-Relay implements its own voice engine on top of raw carrier media streams. No managed
-voice-agent platform is involved. The durable lifecycle runs as a Temporal workflow, and
+A maintenance request lives for hours or days. It waits on people (approvers, vendors,
+tenants), on timers (offer timeouts, reminders, escalations) and on external systems (the
+property-management system, SMS and e-mail providers), and each of these fails independently.
+Every side effect must happen once, and some decisions must be made by an authorised human.
+
+Relay has its own voice engine, written against raw carrier media streams. There is no managed
+voice-agent platform underneath it. The request lifecycle runs as a Temporal workflow, and
 PostgreSQL is the system of record.
 
-## Architecture at a glance
+## Architecture
 
 ```mermaid
 flowchart LR
@@ -76,39 +76,52 @@ flowchart LR
     outbox --> paging
 ```
 
-## What is technically interesting
+## How it works
 
-- **Turn-taking as a single-owner state machine.** Each call runs as one task tree. Only the
-  controller task changes turn state; every other task sends it messages. Endpointing,
-  barge-in debounce, echo and backchannel filtering, speculation and timeouts are computed
-  from deadlines rather than timer tasks. On a virtual-time event loop a call is therefore
-  fully deterministic, so the tests can replay interruption races exactly.
-- **Ordered interruption.** A confirmed barge-in gates the model stream, cancels synthesis,
-  flushes the local pacer and sends the carrier `clear`, in that order, before the response
-  scope unwinds. Side-effecting tool calls run in a separate session-scoped group, so an
-  interruption never cancels them.
-- **Spoken-truth reconciliation.** Playback marks are placed at word boundaries. Carriers
-  echo a flushed mark exactly as they echo a played one, so a conservative rule is needed:
-  only echoes that arrived before `clear` was sent count as heard. The heard text therefore
-  never overstates what played. Conversation history keeps only what was heard; the event
-  log records both the generated and the heard text.
-- **Deterministic safety first.** Policy phrase rules run on every committed utterance and
-  every inbound text, before any model call. Guidance for hazards (gas, fire, carbon
-  monoxide, flooding and others) is spoken verbatim and cannot be interrupted. On-call
-  paging never waits for the model. The model's classification can only raise severity.
-- **Exactly-once effects across unreliable providers.** Idempotency keys are derived, never
-  random. Inbound messages go through a transactional inbox and outbound messages through a
-  transactional outbox. The outbox dispatcher uses leases and fencing tokens. When a send may
-  or may not have reached the provider, the row goes to an explicit `unknown` state and is
-  reconciled with the provider before any resend.
-- **Human oversight in the workflow.** Approvals, emergency acknowledgements, cancellation,
-  rescheduling and manual vendor assignment are Temporal Updates. Validators check role,
-  approver limit and stage before anything changes. Every decision is recorded with the
-  identity of the person who made it.
+### Turn-taking
 
-## Quick start (no provider credentials)
+Each call runs as one task tree. Only the controller task changes turn state; every other task
+sends it messages. Endpointing, barge-in debounce, echo and backchannel filtering, speculation
+and timeouts are all computed from deadlines, so there are no timer tasks. On a virtual-time
+event loop a call is therefore fully deterministic, and the tests can replay interruption races
+exactly.
 
-Requires Python 3.12 and [uv](https://docs.astral.sh/uv/). PostgreSQL is needed for the
+### Interruption
+
+A confirmed barge-in gates the model stream, cancels synthesis, flushes the local pacer and
+sends the carrier `clear`, in that order, before the response scope unwinds. Tool calls with
+side effects run in a separate session-scoped group, so an interruption never cancels them.
+
+### What the caller heard
+
+Playback marks are placed at word boundaries. Carriers echo a flushed mark exactly as they echo
+a played one, so Relay applies a conservative rule: only echoes that arrived before `clear` was
+sent count as heard. The heard text therefore never overstates what played. Conversation
+history keeps only what was heard; the event log records both the generated and the heard text.
+
+### Safety rules
+
+Policy phrase rules run on every committed utterance and every inbound text, before any model
+call. Guidance for hazards (gas, fire, carbon monoxide, flooding and others) is spoken verbatim
+and cannot be interrupted. On-call paging never waits for the model. The model's classification
+can only raise severity.
+
+### Sending things once
+
+Idempotency keys are always derived; none are random. Inbound messages go through a
+transactional inbox and outbound messages through a transactional outbox. The outbox dispatcher
+uses leases and fencing tokens. When a send may or may not have reached the provider, the row
+goes to an explicit `unknown` state and is reconciled with the provider before any resend.
+
+### Human decisions
+
+Approvals, emergency acknowledgements, cancellation, rescheduling and manual vendor assignment
+are Temporal Updates. Validators check role, approver limit and stage before anything changes.
+Every decision is recorded with the identity of the person who made it.
+
+## Running it without provider credentials
+
+You need Python 3.12 and [uv](https://docs.astral.sh/uv/). PostgreSQL is needed for the
 integration tests and for running the processes.
 
 ```sh
@@ -134,8 +147,9 @@ node --test tests/console/lib.test.cjs
 uv run python -m bench.pipeline_bench --help
 ```
 
-To run the processes against a local PostgreSQL, set environment variables. The processes
-read only the environment, not `.env`; see [docs/configuration.md](docs/configuration.md).
+To run the processes against a local PostgreSQL, set environment variables. The processes read
+only the environment and do not load `.env`; see
+[docs/configuration.md](docs/configuration.md).
 
 ```sh
 export RELAY_DATABASE__URL=postgresql://postgres@127.0.0.1:5432/relay_dev
@@ -146,26 +160,27 @@ uv run relay worker     # inbox router and call reaper; Temporal worker if confi
 
 With only the database configured, every feature that needs a provider reports itself
 unavailable and names the missing variables. The voice webhook answers with a spoken "line
-unavailable" message, the operator API answers 503 `capability_unavailable`, and the
-messaging webhooks answer 503. Nothing is simulated. `docker-compose.yml` defines a local
-stack with PostgreSQL and a Temporal development server
-(see [docs/deployment.md](docs/deployment.md)).
+unavailable" message, the operator API answers 503 `capability_unavailable`, and the messaging
+webhooks answer 503. Nothing is simulated. `docker-compose.yml` defines a local stack with
+PostgreSQL and a Temporal development server (see [docs/deployment.md](docs/deployment.md)).
 
-## Configuration overview
+## Configuration
 
-- **Process configuration** comes from `RELAY_*` environment variables, with `__` for
-  nesting. It holds infrastructure addresses and provider credentials only. See
-  `.env.example` and [docs/configuration.md](docs/configuration.md).
-- **Operational policy** is a versioned, validated YAML document per portfolio
-  (`relay.policy/v1`). It covers safety rules and guidance, on-call chains, triage
-  categories, approval limits, vendor preferences, scheduling, verification and
-  conversation wording. Policy documents are published and activated through
-  `relay policy publish|activate` or the operator API. Workflows pin the version that was
-  active when they started. Example: `examples/policy/portfolio.example.yaml`.
-- **Routing data**: portfolios (`relay portfolio create`) and the numbers and addresses that
-  route to them (`relay endpoint add`).
+Process configuration comes from `RELAY_*` environment variables, with `__` for nesting. It
+holds infrastructure addresses and provider credentials only. See `.env.example` and
+[docs/configuration.md](docs/configuration.md).
 
-## External requirements
+Operational policy is a versioned, validated YAML document per portfolio (`relay.policy/v1`).
+It covers safety rules and guidance, on-call chains, triage categories, approval limits, vendor
+preferences, scheduling, verification and conversation wording. Policy documents are published
+and activated through `relay policy publish|activate` or the operator API. Workflows pin the
+version that was active when they started. There is an example in
+`examples/policy/portfolio.example.yaml`.
+
+Routing data is the portfolios (`relay portfolio create`) and the numbers and addresses that
+route to them (`relay endpoint add`).
+
+## What it depends on
 
 | Dependency | Needed for |
 |---|---|
@@ -181,38 +196,39 @@ stack with PostgreSQL and a Temporal development server
 Credentials, scopes, webhooks and failure behaviour for each are described in
 [docs/integrations.md](docs/integrations.md).
 
-## Guarantees and limitations in brief
+## Guarantees
 
-Guarantees, with their exact conditions, are stated in
-[docs/voice-semantics.md](docs/voice-semantics.md) (calls) and
-[docs/architecture.md](docs/architecture.md#failure-model-and-guarantees) (lifecycle and
-messaging). In short:
+The exact conditions are in [docs/voice-semantics.md](docs/voice-semantics.md) for calls and in
+[docs/architecture.md](docs/architecture.md#failure-model-and-guarantees) for the lifecycle and
+messaging. The short version:
 
 - The recorded heard text of an assistant utterance never exceeds what was played to the
   caller. It may fall short by about one mark interval plus one round trip.
 - A side-effecting tool call started during a call completes once, even if the caller
   interrupts, and its result stays in the history.
-- Inbound messages are recorded before they are acknowledged and are routed at least once
-  with idempotent steps. Outbound messages are never resent blindly after an ambiguous
-  outcome. A message the provider cannot confirm is resent at most once, with the row
-  marked `duplicate_risk`, or surfaced to operators, depending on configuration.
-- Severity is never lowered by the model, and no spend is authorised without a recorded
-  human decision or a policy limit.
+- Inbound messages are recorded before they are acknowledged and are routed at least once with
+  idempotent steps.
+- Outbound messages are never resent blindly after an ambiguous outcome. Depending on
+  configuration, a message the provider cannot confirm is either resent at most once, with the
+  row marked `duplicate_risk`, or surfaced to operators.
+- The model never lowers severity, and no spend is authorised without a recorded human decision
+  or a policy limit.
 
-Main limitations:
+## Known limitations
 
 - Live provider paths have been exercised only against fixtures built from the providers'
-  documentation, not against the live services.
+  documentation. They have not been run against the live services.
 - The container image, compose stack and Terraform have not been built, run or applied.
-- SLA targets are measured in elapsed time from the report, not in business hours.
-- Live calls are held in the memory of one API replica, and the voice concurrency limit
-  applies per replica.
+- SLA targets are measured in elapsed time from the report. Business hours are not taken into
+  account.
+- Live calls are held in the memory of one API replica, and the voice concurrency limit applies
+  per replica.
 - One PMS credential serves the whole deployment.
 
-The complete list is in [docs/architecture.md](docs/architecture.md#limitations), and what
-has been verified, and how, is recorded in [docs/verification.md](docs/verification.md).
+The complete list is in [docs/architecture.md](docs/architecture.md#limitations). What has been
+verified, and how, is recorded in [docs/verification.md](docs/verification.md).
 
-## Repository map
+## Repository layout
 
 ```
 src/relay/
@@ -240,8 +256,8 @@ examples/policy/  example portfolio policy
 
 - [docs/architecture.md](docs/architecture.md): components, data flow, state machines,
   decisions, failure model, limitations
-- [docs/voice-semantics.md](docs/voice-semantics.md): turn-taking, interruption,
-  spoken-truth and tool-commit semantics of a call
+- [docs/voice-semantics.md](docs/voice-semantics.md): turn-taking, interruption, spoken-truth
+  and tool-commit semantics of a call
 - [docs/integrations.md](docs/integrations.md): each external provider
 - [docs/configuration.md](docs/configuration.md): environment variables, policy documents,
   administration commands

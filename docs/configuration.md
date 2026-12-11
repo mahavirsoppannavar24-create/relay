@@ -2,12 +2,12 @@
 
 Relay has three kinds of configuration:
 
-1. **Process configuration:** environment variables read at start-up. They hold
+1. Process configuration: environment variables read at start-up, which hold
    infrastructure addresses and provider credentials.
-2. **Routing data:** portfolios and the numbers and addresses that route to them. Stored in
+2. Routing data: portfolios and the numbers and addresses that route to them, stored in
    PostgreSQL and managed with the `relay` CLI.
-3. **Operational policy:** one versioned YAML document per portfolio. Stored in PostgreSQL
-   and managed through the CLI or the operator API.
+3. Operational policy: one versioned YAML document per portfolio, stored in PostgreSQL and
+   managed through the CLI or the operator API.
 
 Voice-engine tuning (endpointing, barge-in, pacing, marks, chunking, speculation, call
 limits) is not configurable at run time. The code defaults are listed in
@@ -145,8 +145,8 @@ The same operations are available to `admin` principals at
 - Versions are content-addressed (SHA-256). Publishing an identical document again returns
   the existing version.
 - One version per portfolio is active.
-- **New maintenance requests pin the version active when they start.** Running requests keep
-  their version until they close.
+- A new maintenance request pins the version that is active when it starts. Running requests
+  keep their version until they close.
 - Conversations (voice and text) read the active version. It is cached per process for 30 s;
   the API process also drops its cache when a `policy` change notification arrives.
 
@@ -172,7 +172,7 @@ seconds.
 | `verification` | `enabled`, `response_timeout`, `on_timeout` (`close` or `escalate`) |
 | `conversation` | `organization_name`, `agent_name`, `greeting`, `continuity_window`, `follow_up_on_dropped_call`, `quiet_hours` |
 
-**Safety rules.** Each rule has:
+Each safety rule has:
 
 - `id`, `category`, `severity`;
 - `phrases`, each a token pattern: `smell*` is a prefix match, and `...` allows a gap of zero
@@ -188,31 +188,31 @@ Guidance has a `voice` and an `sms` text. Both are delivered verbatim. They are 
 safety instructions Relay ever gives, so write them with the care of a published procedure.
 The highest-severity matching rule wins.
 
-**Chains.** `on_call_chain`, `sla.escalation_chain` and `approval.notify_chain` are lists of
+The chains `on_call_chain`, `sla.escalation_chain` and `approval.notify_chain` are lists of
 `{contact, after}`. `after` is the offset from the start of the chain, so the offsets are
 cumulative.
 
-**Triage categories.** Every issue category must be present: `plumbing`, `water_leak`,
+The triage categories must include every issue category: `plumbing`, `water_leak`,
 `flooding`, `electrical`, `electrical_hazard`, `heating`, `cooling`, `appliance`, `gas`,
 `fire_smoke`, `carbon_monoxide`, `structural`, `locks_security`, `pest`, `other`. Each has a
 `trade`, a `default_severity` (`routine`, `urgent` or `emergency`; acts as a floor), an
 `estimated_cost_cents` (used for the approval check before a quote exists) and optionally
 `approval_required`.
 
-**Approvers.** Entries are `{role, max_amount_cents?}`. An approval Update is accepted only
+Approver entries are `{role, max_amount_cents?}`. An approval Update is accepted only
 from a principal holding a listed role, and only up to that role's maximum (no maximum means
 unlimited). Roles are `viewer`, `operator`, `approver`, `on_call` and `admin`.
 
-**Quiet hours.** `conversation.quiet_hours` (`HH:MM-HH:MM` in the property's time zone)
-defers non-urgent outbound messages composed by workflow activities until the end of the
+Quiet hours, set in `conversation.quiet_hours` (`HH:MM-HH:MM` in the property's time zone),
+defer non-urgent outbound messages composed by workflow activities until the end of the
 window. Urgent messages (emergency, guidance, replies to the tenant's own message) are not
 deferred.
 
-**SLA targets.** Per severity, `acknowledge_within` and `schedule_within` start when triage
-ends and count elapsed time from the moment the issue was reported (not business hours). A
-request is *acknowledged* when an accountable person takes ownership: the on-call
-acknowledgement of an emergency, a vendor accepting the job, or an operator assigning a
-vendor. It is *scheduled* when a visit window is confirmed. When severity rises, open clocks
+The SLA targets `acknowledge_within` and `schedule_within` are set per severity. They start
+when triage ends and count elapsed time from the moment the issue was reported (not business
+hours). A request is *acknowledged* when an accountable person takes ownership: the
+on-call acknowledgement of an emergency, a vendor accepting the job, or an operator assigning
+a vendor. It is *scheduled* when a visit window is confirmed. When severity rises, open clocks
 move to the stricter target; a failed verification restarts the schedule clock. A missed
 target sets the flag `sla_acknowledge_breached` or `sla_schedule_breached`, adds an
 `sla_breached` timeline entry and walks `sla.escalation_chain` from the breach instant,

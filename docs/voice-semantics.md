@@ -1,8 +1,8 @@
 # Voice session semantics: turn-taking, interruption, spoken truth, tool commits
 
-This document states what the voice engine (`relay.realtime.session`) guarantees during a
-live call, and what it does not. Each statement refers to the mechanism that provides it.
-The architecture around the engine is described in [architecture.md](architecture.md).
+What the voice engine (`relay.realtime.session`) guarantees during a live call, and what it
+does not, is listed below. Each statement names the mechanism that provides it. The
+architecture around the engine is described in [architecture.md](architecture.md).
 
 ## Contents
 
@@ -40,7 +40,7 @@ VoiceSession.run()                  one TaskGroup; returns after every task fini
                       plus at most one speculative response
 ```
 
-The **controller** is an actor. Every input reaches it as a message in its inbox: stream
+The *controller* is an actor. Every input reaches it as a message in its inbox: stream
 start and stop, recognition events, recognizer reopen or loss, DTMF, mark echoes, first frame
 sent, audio queued, response done. Time-based conditions are deadlines evaluated after each
 message and when the earliest pending deadline passes. These include silence timers,
@@ -50,12 +50,12 @@ therefore a deterministic function of its inputs, and the engine's test suite re
 The suite uses scripted carrier, recognizer, synthesizer and model doubles; the carrier
 double models a playback buffer and records the ground truth of what was played.
 
-A **response** is one task with its own `TaskGroup`. It contains the model reader (one per
+A *response* is one task with its own `TaskGroup`. It contains the model reader (one per
 tool round), the clause chunker feeding the current synthesis utterance, one TTS reader per
 utterance, and read-only tool calls. Responses never change turn state. They report progress
 to the controller as inbox messages.
 
-The **mark ledger** is the one structure that several tasks write: TTS readers place marks,
+The *mark ledger* is the one structure that several tasks write: TTS readers place marks,
 the pacer records sends, the transport reader records echoes, and the controller records
 `clear`. Every ledger operation is synchronous, so no interleaving of tasks can split an
 update.
@@ -93,14 +93,14 @@ drain time of the pacer plus `reconcile_timeout_ms`, the controller logs
 ## Endpointing: when the caller's turn ends
 
 The turn accumulator folds recognizer events into the text of the caller's current turn.
-Three recognizer behaviours make this harder than it looks:
+Three recognizer behaviours complicate this:
 
 - `TranscriptUpdate.turn_text` is cumulative for the provider's turn, which resets only at
   the provider's `EndOfTurn`. When the engine commits on silence, the provider keeps
   extending the same cumulative text. The committed prefix is therefore remembered and
   stripped from later updates, so the same words are never committed twice.
 - A provider end-of-turn may be followed, within `provider_grace_ms`, by a trailing final
-  segment. The segments are joined, not replaced.
+  segment. The two segments are joined; the second does not replace the first.
 - After a recognizer reconnect, cumulative text starts from scratch.
 
 `decide(accumulator, now, config)` is a pure function. It returns either a commit reason or
@@ -135,10 +135,11 @@ interruptible only after the guidance has played out.
 
 Outcomes for speech that ends without confirming:
 
-- **Backchannel or echo:** discarded. It is never committed as a user turn. Ignored
+- A backchannel or echo is discarded and never committed as a user turn. Ignored
   backchannels are counted in `relay.voice.backchannels_ignored`.
-- **Real speech below the thresholds, or spoken over an uninterruptible utterance:** kept in
-  the accumulator and endpointed normally once the agent stops speaking. It is never lost.
+- Real speech that stays below the thresholds, or is spoken over an uninterruptible
+  utterance, is kept in the accumulator and endpointed normally once the agent stops
+  speaking, so it is never lost.
 
 Speech that stays quiet for `max_silence_ms` ends the candidate even if the provider never
 signalled end-of-turn, so old speech cannot interrupt later audio.
@@ -174,16 +175,16 @@ sequenceDiagram
 
 Properties of this sequence:
 
-- **The model is stopped first.** Once gated, no further model text reaches TTS, even while
-  the rest of the sequence runs.
-- **The flush is synchronous.** `Pacer.flush` drops every queued frame and mark and marks
+- The model is stopped first. Once it is gated, no further model text reaches TTS, even
+  while the rest of the sequence runs.
+- The flush is synchronous. `Pacer.flush` drops every queued frame and mark and marks
   every utterance below the floor as dead within one call, so a TTS reader that is still
   being cancelled cannot slip a frame in after `clear`. No audio of the interrupted response
   is sent after `clear`.
-- **Every task has an owner.** The response task is cancelled and awaited before
+- Every task has an owner. The response task is cancelled and awaited before
   reconciliation, and nothing it started survives it.
-- **Side-effecting tools are not in the response scope.** They live in the commit group and
-  are unaffected (see below).
+- Side-effecting tools live in the commit group, outside the response scope, and are
+  unaffected (see below).
 - `relay.voice.barge_in_to_clear` records the time from confirmation to `clear`, and
   `relay.voice.reconcile_wait` records the echo-drain wait.
 
@@ -214,17 +215,15 @@ can be. Both matter for the reconciliation bound below.
 
 ## Spoken truth: what the caller heard
 
-**Marks.** For each utterance, marks named `u<seq>.<k>` are placed right after the 20 ms
+For each utterance, marks named `u<seq>.<k>` are placed right after the 20 ms
 frame that completes a TTS text checkpoint, at most once per `min_interval_ms` of audio,
 plus a final mark after the last frame. Checkpoints come from the synthesizer's alignment
 (ElevenLabs character alignment, Cartesia word timestamps) and sit at word ends. The ledger
 maps each mark to `(audio_offset_ms, text_offset)`.
 
-**Carrier semantics.** Twilio and Telnyx echo a mark when playback reaches it, and echo
-every pending mark immediately when `clear` empties the buffer. The echo does not say which
-of the two happened.
-
-**Rule.**
+Twilio and Telnyx echo a mark when playback reaches it, and echo every pending mark
+immediately when `clear` empties the buffer. The echo does not say which of the two
+happened. The heard text is therefore computed by this rule:
 
 ```
 heard(utterance) = text_offset of the last mark whose echo was received
@@ -236,14 +235,14 @@ An echo received before `clear` was sent was generated before the carrier receiv
 so it reports audio that really played. Echoes after that are ambiguous. They are counted, so
 the ledger knows when the carrier has drained, but they do not extend the heard prefix.
 
-**Across a response.** A response may have several rounds (text, tool call, more text). Its
-heard text is the concatenation of fully played rounds, plus the word-aligned heard prefix of
-the first round that did not finish playing. Nothing after that round counts as heard.
+A response may have several rounds (text, tool call, more text). Its heard text is the
+concatenation of fully played rounds, plus the word-aligned heard prefix of the first round
+that did not finish playing. Nothing after that round counts as heard.
 
-**Call drop mid-utterance.** No `clear` is sent. Heard is the last mark echoed before the
-stream stopped.
+If the call drops mid-utterance, no `clear` is sent, and heard is the last mark echoed before
+the stream stopped.
 
-**Bound.** Heard text never exceeds what played. It can fall short by at most:
+Heard text never exceeds what played. It can fall short by at most:
 
 - the speech in one mark spacing (`min_interval_ms` plus the longest word, because marks sit
   at word ends);
@@ -260,7 +259,7 @@ The session keeps its own copy of the dialogue history. It satisfies `validate_h
 all times: roles alternate, every `tool_use` has a matching `tool_result`, and results lead
 the following user message.
 
-- An assistant turn contains what the caller **heard**, not what was generated.
+- An assistant turn contains what the caller heard, not what was generated.
   `AssistantTurnCommitted` carries both `generated_text` and `heard_text`. The conversation
   event log stores both. Context assembly for later turns, on any channel, uses only
   `heard_text`.
@@ -283,11 +282,11 @@ Each tool declares its effect. The agent's voice tools are:
 | `identify_unit`, `add_issue_details`, `choose_appointment_slot`, `request_human_callback` | side-effecting | 8 s |
 | `report_issue` | side-effecting | 15 s |
 
-**Read-only tools** run inside the response scope with their own timeout. Barge-in cancels
+Read-only tools run inside the response scope with their own timeout. Barge-in cancels
 them along with the response. A cancelled read-only call is removed from history (its
 `tool_use` is dropped) and reported as `ToolFinished(cancelled=True)`.
 
-**Side-effecting tools** run in the session-scoped commit group. The response awaits them
+Side-effecting tools run in the session-scoped commit group. The response awaits them
 through `asyncio.shield`, so cancelling the response never cancels the tool.
 
 - Idempotency key: `derive_key("tool.<name>", conversation_id, canonical(arguments))`.
@@ -383,59 +382,59 @@ simulation and is not production latency. Results, where recorded, are in
 Under the stated mechanisms, and assuming the carrier follows its documented mark and
 `clear` semantics:
 
-1. **Single writer.** Turn state is changed only by the controller task. All other tasks
-   communicate with it through its inbox.
-2. **No leaked work.** When `VoiceSession.run` returns, no task it started is running. When
+1. Turn state has a single writer: it is changed only by the controller task. All other
+   tasks communicate with it through its inbox.
+2. No work is leaked. When `VoiceSession.run` returns, no task it started is running. When
    a response is cancelled, its model stream, synthesis streams and read-only tool calls are
    cancelled and awaited before reconciliation.
-3. **Interruption order.** On interruption, the model is gated before synthesis is
-   cancelled, synthesis is cancelled before the pacer is flushed, and the pacer is flushed
-   before `clear` is sent. No frame of the interrupted response is sent after `clear`.
-4. **Heard text never over-reports.** For every assistant utterance, `heard_text` is a
+3. Interruption follows a fixed order. The model is gated before synthesis is cancelled,
+   synthesis is cancelled before the pacer is flushed, and the pacer is flushed before
+   `clear` is sent. No frame of the interrupted response is sent after `clear`.
+4. Heard text never over-reports. For every assistant utterance, `heard_text` is a
    word-aligned prefix of what was generated, and it does not extend past audio the carrier
    reported as played before `clear`. The shortfall is bounded as described in
    [Spoken truth](#spoken-truth-what-the-caller-heard).
-5. **History holds heard text only.** Model context in this call, and context assembled
+5. History holds heard text only. Model context in this call, and context assembled
    later on any channel, contains assistant text the caller heard, never generated text the
    caller did not hear.
-6. **Side effects survive interruption.** A side-effecting tool call that has started is
+6. Side effects survive interruption. A side-effecting tool call that has started is
    not cancelled by barge-in or by the end of its response. Its `tool_use` / `tool_result`
    pair enters history. It executes at most once per idempotency key within the call, and
    across retries as far as the executor deduplicates on the key. At hangup it is given
    `tool_drain_timeout_s` to finish.
-7. **Backchannels and echo are never turns.** Speech classified as backchannel or echo
+7. Backchannels and echo are never turns. Speech classified as backchannel or echo
    during agent speech is discarded and is never committed as user input.
-8. **Caller speech is not lost to non-interruptible audio.** Speech over uninterruptible
+8. Caller speech is not lost to non-interruptible audio. Speech over uninterruptible
    audio, or below the barge-in thresholds, is retained and endpointed after the agent
    finishes.
-9. **Safety does not depend on the model.** Hazard detection, escalation and guidance text
+9. Safety does not depend on the model. Hazard detection, escalation and guidance text
    are deterministic and policy-driven. Guidance is spoken verbatim and cannot be
    interrupted.
-10. **Speculation has no observable effect on a miss.** A speculative response produces no
+10. Speculation has no observable effect on a miss. A speculative response produces no
     audio and no tool execution unless it is adopted.
 
 ## Non-guarantees and known weaknesses
 
-- **Under-reporting.** Heard text may miss up to roughly one mark interval plus one round
+- Heard text can under-report. It may miss up to roughly one mark interval plus one round
   trip of speech, typically one or two words, when an interruption lands between marks.
-- **Echo heuristic.** Echo detection is token overlap with the text currently playing. A
-  caller who interrupts by repeating the agent's own words is treated as echo until they say
+- Echo detection is a heuristic: token overlap with the text currently playing. A caller
+  who interrupts by repeating the agent's own words is treated as echo until they say
   something new.
-- **Tools cancelled at hangup.** A side-effecting tool still running after
-  `tool_drain_timeout_s` at hangup is cancelled. Its effect may or may not have happened. The
-  idempotency key makes a later retry safe, but nothing retries it automatically.
-- **Key scope.** Tool idempotency keys are per conversation and per exact arguments. Two
-  identical calls with identical arguments in one conversation are one effect, even when
-  they are minutes apart.
-- **Carrier conformance.** The rule depends on carriers echoing marks only for audio that
-  played or was flushed, in send order. A carrier that echoed early would make heard text
-  over-report.
-- **Single replica.** A call's state lives in one process. If that process dies, the call
-  ends, conversation events persisted so far survive, and the reaper sends the follow-up SMS.
-  There is no call migration.
-- **DTMF** is used only as an answer to a question the caller just heard (the last heard
+- A side-effecting tool still running after `tool_drain_timeout_s` at hangup is cancelled.
+  Its effect may or may not have happened. The idempotency key makes a later retry safe,
+  but nothing retries it automatically.
+- Tool idempotency keys are scoped per conversation and per exact arguments. Two identical
+  calls with identical arguments in one conversation are one effect, even when they are
+  minutes apart.
+- The spoken-truth rule depends on carrier conformance: carriers must echo marks only for
+  audio that played or was flushed, in send order. A carrier that echoed early would make
+  heard text over-report.
+- Each call runs on a single replica, and its state lives in one process. If that process
+  dies, the call ends, conversation events persisted so far survive, and the reaper sends
+  the follow-up SMS. There is no call migration.
+- DTMF is used only as an answer to a question the caller just heard (the last heard
   assistant utterance ends with `?`). There are no menu semantics.
-- **Tuning** values are code defaults (`VoiceSessionConfig`) and are not exposed as
+- Tuning values are code defaults (`VoiceSessionConfig`) and are not exposed as
   environment configuration.
 
 ## Default parameters
