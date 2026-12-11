@@ -1,0 +1,115 @@
+# Local development stack: PostgreSQL, a Temporal development server, and the relay API and
+# worker built from this repository.
+#
+# This file has not been executed in the environment it was written in (no container runtime
+# was available there). It follows the documented behaviour of the images it uses and should
+# be treated as unverified until it has been run once.
+#
+# Usage:
+#   cp .env.example .env        # then fill in the provider credentials you have
+#   docker compose up --build
+#
+# Capabilities whose credentials are absent report themselves unavailable (see
+# GET /v1/capabilities); nothing is simulated.
+#
+# Host ports (all bound to loopback, inside the 18100-18199 range reserved for relay):
+#   18100  relay API, operator console at /console
+#   18132  PostgreSQL (database relay_dev)
+#   18133  Temporal frontend (gRPC)
+#   18134  Temporal web UI
+
+name: relay
+
+x-relay-service: &relay-service
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: relay:dev
+  env_file:
+    - path: .env
+      required: false
+  environment: &relay-environment
+    # Values in .env describe a host-based setup (127.0.0.1). Inside the compose network the
+    # dependencies are reached by service name, so these take precedence over .env.
+    RELAY_DATABASE__URL: postgresql://postgres@postgres:5432/relay_dev
+    RELAY_TEMPORAL__ADDRESS: temporal:7233
+    RELAY_TEMPORAL__NAMESPACE: default
+    RELAY_TEMPORAL__TLS: "false"
+    RELAY_HTTP__HOST: 0.0.0.0
+    RELAY_HTTP__PORT: "18100"
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: relay_dev
+      # Trust authentication is acceptable only because the published port is bound to
+      # loopback and the container network is private to this stack.
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "127.0.0.1:18132:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d relay_dev"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # Temporal's development server: a single process with an embedded SQLite store, intended
+  # for local development only. Production uses a hosted Temporal service (see deploy/).
+  temporal:
+    image: temporalio/temporal:${TEMPORAL_DEV_VERSION:-latest}
+    command: ["server", "start-dev", "--ip", "0.0.0.0", "--db-filename", "/data/temporal.db"]
+    ports:
+      - "127.0.0.1:18133:7233"
+      - "127.0.0.1:18134:8233"
+    volumes:
+      - temporal-data:/data
+    healthcheck:
+      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "localhost:7233"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 5s
+    restart: unless-stopped
+
+  # Applies migrations and exits; the API and worker start only after it succeeded.
+  relay-migrate:
+    <<: *relay-service
+    command: ["migrate"]
+    restart: "no"
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  relay-api:
+    <<: *relay-service
+    command: ["serve"]
+    ports:
+      - "127.0.0.1:18100:18100"
+    depends_on:
+      relay-migrate:
+        condition: service_completed_successfully
+      temporal:
+        condition: service_healthy
+    # The image's HEALTHCHECK (GET /healthz) applies.
+
+  relay-worker:
+    <<: *relay-service
+    command: ["worker"]
+    depends_on:
+      relay-migrate:
+        condition: service_completed_successfully
+      temporal:
+        condition: service_healthy
+    healthcheck:
+      disable: true # no HTTP listener in this role
+
+volumes:
+  postgres-data:
+  temporal-data:

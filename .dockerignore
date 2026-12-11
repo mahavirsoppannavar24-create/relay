@@ -1,0 +1,36 @@
+# Keep the build context to what the image needs: pyproject.toml, uv.lock and src/.
+.git
+.gitignore
+.dockerignore
+.env
+.env.*
+!.env.example
+
+.venv
+__pycache__
+*.py[cod]
+.mypy_cache
+.ruff_cache
+.pytest_cache
+.hypothesis
+.coverage
+htmlcov
+build
+dist
+
+tests
+bench
+deploy
+examples
+docs
+Makefile
+docker-compose.yml
+Dockerfile
+*.md
+
+# Local state and editor files
+.terraform
+*.tfstate*
+.DS_Store
+.idea
+.vscode

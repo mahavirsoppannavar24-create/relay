@@ -1,0 +1,247 @@
+# Example operational policy for one portfolio.
+#
+# Every value below is illustrative. Phone numbers use the reserved +1-555-555-01xx range,
+# email addresses use example.com, and vendor references are placeholders in the
+# "system:kind:id" form used for property-management-system records.
+#
+# Validate with:  relay policy validate examples/policy/portfolio.example.yaml
+
+api_version: relay.policy/v1
+
+metadata:
+  portfolio: example-portfolio
+  description: Illustrative policy covering emergency handling, approvals and vendor routing.
+
+business_hours:
+  timezone: America/Chicago
+  weekly:
+    mon: ["08:00-18:00"]
+    tue: ["08:00-18:00"]
+    wed: ["08:00-18:00"]
+    thu: ["08:00-18:00"]
+    fri: ["08:00-17:00"]
+    sat: ["09:00-13:00"]
+    sun: []
+  holidays: [2026-12-25, 2027-01-01]
+
+properties:
+  - ref: "pms:property:100"
+    timezone: America/Denver
+
+contacts:
+  on-call-primary:
+    display_name: On-call maintenance coordinator
+    sms: "+15555550101"
+    pager: true
+  on-call-secondary:
+    display_name: Maintenance manager
+    sms: "+15555550102"
+    email: maintenance-manager@example.com
+    pager: true
+  property-manager:
+    display_name: Property manager
+    email: property-manager@example.com
+    sms: "+15555550103"
+  owner-representative:
+    display_name: Owner representative
+    email: owner-rep@example.com
+
+safety:
+  emergency_nte_cents: 150000
+  on_call_chain:
+    - contact: on-call-primary
+      after: 0s
+    - contact: on-call-secondary
+      after: 10m
+    - contact: property-manager
+      after: 20m
+  guidance:
+    gas:
+      voice: >-
+        If you smell gas, leave the home now and do not use light switches, phones, or
+        anything that could make a spark. Once you are outside and away from the building,
+        call the gas utility's emergency line or 911. We are alerting our on-call team now.
+      sms: >-
+        Gas odor: leave the home immediately, do not operate switches or appliances, and call
+        the gas utility emergency line or 911 from outside. Our on-call team has been alerted.
+    fire:
+      voice: >-
+        If there is fire or smoke, leave the building now and call 911 once you are safe.
+        Do not try to put out anything larger than a small contained fire. We are alerting
+        our on-call team.
+      sms: >-
+        Fire or smoke: get out and call 911. Do not re-enter the building. Our on-call team has
+        been alerted.
+    carbon_monoxide:
+      voice: >-
+        A carbon monoxide alarm means you should get everyone, including pets, outside into
+        fresh air right away and call 911. Do not go back inside until responders say it is
+        safe. We are alerting our on-call team.
+      sms: >-
+        CO alarm: get everyone outside into fresh air now and call 911. Do not re-enter until
+        cleared by responders. Our on-call team has been alerted.
+    flooding:
+      voice: >-
+        Stay away from standing water near outlets or appliances. If you can reach the main
+        water shut-off without touching water or electrical equipment, you may turn it off;
+        otherwise wait for help. We are alerting our on-call team now.
+      sms: >-
+        Flooding: keep clear of water near electrical outlets and appliances. Only use the main
+        water shut-off if you can do so without contact with water or electrical equipment.
+        Our on-call team has been alerted.
+    electrical:
+      voice: >-
+        Please stay away from the outlet or fixture and do not touch it. If you see sparks,
+        smoke or fire, leave and call 911. We are alerting our on-call team now.
+      sms: >-
+        Electrical hazard: keep away and do not touch the outlet, panel or fixture. If there is
+        smoke or fire, leave and call 911. Our on-call team has been alerted.
+    no_heat:
+      voice: >-
+        We are treating loss of heat as urgent. Please keep exterior doors and windows closed,
+        and do not use a gas stove or oven to heat the home. We are alerting our on-call team.
+      sms: >-
+        No heat: we are treating this as urgent. Keep doors and windows closed and never use a
+        stove or oven for heat. Our on-call team has been alerted.
+  rules:
+    - id: gas-odor
+      category: gas
+      severity: emergency
+      phrases: ["smell* ... gas", "gas leak*", "gas smell*", "rotten egg*", "hissing ... gas"]
+      guidance: gas
+    - id: fire-smoke
+      category: fire_smoke
+      severity: emergency
+      phrases: ["fire", "flames", "see* smoke", "smell* smoke", "smoke ... coming", "full of smoke",
+                "burning smell", "smell* ... burning"]
+      guidance: fire
+    - id: carbon-monoxide
+      category: carbon_monoxide
+      severity: emergency
+      phrases: ["carbon monoxide", "co alarm", "co detector", "co2 alarm"]
+      guidance: carbon_monoxide
+    - id: active-flooding
+      category: flooding
+      severity: emergency
+      phrases: ["flood*", "water ... everywhere", "pipe burst", "burst pipe", "water ... pouring",
+                "ceiling ... leaking ... light"]
+      guidance: flooding
+    - id: electrical-hazard
+      category: electrical_hazard
+      severity: emergency
+      phrases: ["sparks", "sparking", "outlet ... smok*", "electrical ... burning", "got shocked",
+                "exposed wire*"]
+      guidance: electrical
+    - id: no-heat-heating-season
+      category: heating
+      severity: emergency
+      phrases: ["no heat", "heat ... not working", "heater ... not working", "furnace ... out",
+                "furnace ... not working", "freezing ... inside"]
+      when:
+        months: [11, 12, 1, 2, 3]
+      guidance: no_heat
+    - id: no-heat-off-season
+      category: heating
+      severity: urgent
+      phrases: ["no heat", "heat ... not working", "heater ... not working", "furnace ... out"]
+    - id: water-leak
+      category: water_leak
+      severity: urgent
+      phrases: ["leak*", "dripping", "water ... ceiling"]
+    - id: no-water
+      category: plumbing
+      severity: urgent
+      phrases: ["no water", "no hot water", "toilet ... overflow*", "sewage", "sewer ... back*"]
+    - id: lockout-security
+      category: locks_security
+      severity: urgent
+      phrases: ["locked out", "door ... wont lock", "broken lock", "break in", "broken window"]
+    - id: no-cooling-heat-wave
+      category: cooling
+      severity: urgent
+      phrases: ["ac ... not working", "air conditioning ... not working", "no ac", "no air"]
+      when:
+        months: [6, 7, 8]
+
+triage:
+  llm_second_opinion: true
+  categories:
+    plumbing:          {trade: plumbing,   default_severity: routine,   estimated_cost_cents: 25000}
+    water_leak:        {trade: plumbing,   default_severity: urgent,    estimated_cost_cents: 35000}
+    flooding:          {trade: plumbing,   default_severity: emergency, estimated_cost_cents: 90000}
+    electrical:        {trade: electrical, default_severity: routine,   estimated_cost_cents: 30000}
+    electrical_hazard: {trade: electrical, default_severity: emergency, estimated_cost_cents: 60000}
+    heating:           {trade: hvac,       default_severity: urgent,    estimated_cost_cents: 45000}
+    cooling:           {trade: hvac,       default_severity: routine,   estimated_cost_cents: 45000}
+    appliance:         {trade: appliance,  default_severity: routine,   estimated_cost_cents: 30000}
+    gas:               {trade: plumbing,   default_severity: emergency, estimated_cost_cents: 60000}
+    fire_smoke:        {trade: general,    default_severity: emergency, estimated_cost_cents: 100000}
+    carbon_monoxide:   {trade: hvac,       default_severity: emergency, estimated_cost_cents: 50000}
+    structural:        {trade: general,    default_severity: urgent,    estimated_cost_cents: 150000,
+                        approval_required: true}
+    locks_security:    {trade: locksmith,  default_severity: urgent,    estimated_cost_cents: 20000}
+    pest:              {trade: pest,       default_severity: routine,   estimated_cost_cents: 20000,
+                        approval_required: true}
+    other:             {trade: general,    default_severity: routine,   estimated_cost_cents: 20000}
+
+sla:
+  emergency: {acknowledge_within: 15m, schedule_within: 4h}
+  urgent:    {acknowledge_within: 2h,  schedule_within: 24h}
+  routine:   {acknowledge_within: 1d,  schedule_within: 3d}
+  escalation_chain:
+    - contact: property-manager
+      after: 0s
+    - contact: on-call-secondary
+      after: 4h
+
+approval:
+  not_to_exceed_cents: 50000
+  property_not_to_exceed_cents:
+    "pms:property:100": 75000
+  approvers:
+    - role: approver
+      max_amount_cents: 250000
+    - role: admin
+  notify_chain:
+    - contact: property-manager
+      after: 0s
+    - contact: owner-representative
+      after: 8h
+  reminder_after: 2h
+
+vendors:
+  offer_timeout: 2h
+  emergency_offer_timeout: 15m
+  offer_timeout_in_business_hours: true
+  preferences:
+    plumbing:   ["pms:vendor:2001", "pms:vendor:2002", "pms:vendor:2003"]
+    electrical: ["pms:vendor:2101", "pms:vendor:2102"]
+    hvac:       ["pms:vendor:2201", "pms:vendor:2202"]
+    appliance:  ["pms:vendor:2301"]
+    locksmith:  ["pms:vendor:2401"]
+    pest:       ["pms:vendor:2501"]
+    general:    ["pms:vendor:2601", "pms:vendor:2602"]
+  property_preferences:
+    "pms:property:100":
+      hvac: ["pms:vendor:2202"]
+
+scheduling:
+  windows_to_offer: 3
+  window_length: 4h
+  tenant_response_timeout: 1d
+  tenant_reminder_after: 4h
+  appointment_reminders: [1d, 2h]
+
+verification:
+  enabled: true
+  response_timeout: 3d
+  on_timeout: close
+
+conversation:
+  organization_name: Example Property Management
+  agent_name: Relay
+  greeting: >-
+    Thanks for calling Example Property Management maintenance. How can I help?
+  continuity_window: 7d
+  follow_up_on_dropped_call: true
+  quiet_hours: "21:00-24:00"

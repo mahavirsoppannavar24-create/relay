@@ -1,0 +1,22 @@
+# Copy to terraform.tfvars and adjust. Values below are placeholders for a generic environment.
+# Credentials do not belong in this file: pass them with
+#   export TF_VAR_secrets='{"anthropic-api-key":"...","temporal-api-key":"..."}'
+# or keep them in an untracked *.auto.tfvars file.
+
+subscription_id = "00000000-0000-0000-0000-000000000000"
+location        = "westeurope"
+environment     = "staging"
+
+container_image           = "registry.example.com/relay:0.1.0"
+container_registry_server = "registry.example.com"
+
+temporal_address   = "example-namespace.a1b2c.tmprl.cloud:7233"
+temporal_namespace = "example-namespace.a1b2c"
+
+oidc_issuer            = "https://login.example.com/realms/operators"
+oidc_audience          = "relay-api"
+oidc_console_client_id = "relay-console"
+
+extra_env = {
+  RELAY_ELEVENLABS__VOICE_ID = "example-voice-id"
+}

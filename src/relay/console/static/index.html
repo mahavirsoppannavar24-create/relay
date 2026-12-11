@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https:; frame-src 'self' https:; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="referrer" content="no-referrer">
+  <title>Relay operator console</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="topbar" role="banner">
+    <div class="brand">Relay <span class="brand-sub">operations</span></div>
+    <div class="topbar-right">
+      <p id="stream-state" class="stream" data-state="idle" role="status">
+        <span class="stream-dot" aria-hidden="true"></span><span id="stream-label">Not connected</span>
+      </p>
+      <p id="whoami" class="whoami" hidden>
+        <span id="whoami-name"></span>
+        <span id="whoami-roles" class="chips" aria-label="Your roles"></span>
+        <button type="button" id="signout" class="btn btn-quiet">Sign out</button>
+      </p>
+    </div>
+  </header>
+
+  <div class="shell">
+    <nav id="nav" class="nav" aria-label="Sections" hidden>
+      <a href="#/requests" data-route="requests">Requests</a>
+      <a href="#/attention" data-route="attention">Attention</a>
+      <a href="#/calls" data-route="calls">Active calls</a>
+      <a href="#/conversations" data-route="conversations">Conversations</a>
+      <a href="#/policies" data-route="policies" id="nav-policies" hidden>Policies</a>
+      <a href="#/capabilities" data-route="capabilities">Capabilities</a>
+    </nav>
+    <main id="main" class="main" tabindex="-1">
+      <p class="loading">Loading the console.</p>
+    </main>
+  </div>
+
+  <div id="announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+  <dialog id="dialog" class="dialog" aria-labelledby="dialog-title">
+    <form id="dialog-form" method="dialog" novalidate>
+      <h2 id="dialog-title"></h2>
+      <p id="dialog-summary" class="dialog-summary"></p>
+      <div id="dialog-fields" class="fields"></div>
+      <p id="dialog-error" class="inline-error" role="alert" hidden></p>
+      <p id="dialog-note" class="dialog-note" role="status" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" id="dialog-cancel" class="btn">Cancel</button>
+        <button type="submit" id="dialog-confirm" class="btn btn-primary">Confirm</button>
+      </div>
+    </form>
+  </dialog>
+
+  <noscript><p class="noscript">The operator console needs JavaScript.</p></noscript>
+  <script src="lib.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
